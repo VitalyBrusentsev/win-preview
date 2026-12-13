@@ -18,6 +18,7 @@ struct PreviewDocument {
     std::optional<RenderedPage> rendered_page;
     std::optional<RenderedPage> highlighted_source;
     std::wstring notice;
+    std::string rtf;
 };
 
 std::variant<PreviewDocument, std::wstring> load_preview(const std::filesystem::path& path);

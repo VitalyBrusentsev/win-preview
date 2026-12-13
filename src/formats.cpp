@@ -294,6 +294,24 @@ std::variant<PreviewDocument, std::wstring> load_preview(const std::filesystem::
     }
     if (is_image) return load_image(*image, bytes);
 
+    if (extension == L".rtf") {
+        if (bytes.starts_with("\xef\xbb\xbf")) bytes.erase(0, 3);
+        auto source = decode(bytes, true);
+        if (!source) return L"Cannot decode RTF source.";
+        std::ranges::replace(*source, L'\0', L'\ufffd');
+        PreviewDocument document;
+        document.source = std::move(*source);
+        if (truncated) {
+            document.notice = L"Showing the first 16 MiB of RTF source.";
+        } else if (bytes.starts_with("{\\rtf")) {
+            document.has_rendered_view = true;
+            document.rtf = std::move(bytes);
+        } else {
+            document.notice = L"Invalid RTF header. Showing source.";
+        }
+        return document;
+    }
+
     const bool known_text = std::ranges::find(text_extensions, extension) != std::end(text_extensions);
     auto source = decode(bytes, has_language || known_text);
     const bool html = web_format && handler->render == render_html;
@@ -314,5 +332,5 @@ std::variant<PreviewDocument, std::wstring> load_preview(const std::filesystem::
         return plain;
     }
     auto highlighted = has_language ? render_source(*source, language->second) : std::nullopt;
-    return PreviewDocument{std::move(*source), web_format, std::move(rendered), std::move(highlighted), {}};
+    return PreviewDocument{std::move(*source), web_format, std::move(rendered), std::move(highlighted), {}, {}};
 }

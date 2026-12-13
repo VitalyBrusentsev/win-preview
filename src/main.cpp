@@ -10,6 +10,8 @@
 #include <shellapi.h>
 
 #include <algorithm>
+#include <cstring>
+#include <string_view>
 #include <future>
 #include <thread>
 
@@ -113,6 +115,15 @@ private:
     DWORD thread_id_{};
 };
 
+DWORD CALLBACK read_rtf(DWORD_PTR cookie, LPBYTE buffer, LONG requested, LONG* copied) {
+    auto& input = *reinterpret_cast<std::string_view*>(cookie);
+    const auto count = std::min(input.size(), static_cast<size_t>(requested));
+    std::memcpy(buffer, input.data(), count);
+    input.remove_prefix(count);
+    *copied = static_cast<LONG>(count);
+    return 0;
+}
+
 class App {
 public:
     explicit App(bool resident) : resident_(resident) {}
@@ -164,7 +175,10 @@ public:
         SetWindowTextW(source_, document_.source.c_str());
         apply_source_color();
         SendMessageW(source_, EM_SETSEL, 0, 0);
-        rendered_ = document_.rendered_page.has_value();
+        if (rich_) DestroyWindow(rich_);
+        rich_ = document_.rtf.empty() ? nullptr : create_rich_view(document_.rtf);
+        std::string{}.swap(document_.rtf);
+        rendered_ = rich_ || document_.rendered_page.has_value();
         if (!IsWindowVisible(window_)) {
             position(owner);
         }
@@ -336,12 +350,32 @@ private:
         }
     }
 
-    bool create_controls() {
-        taskbar_created_ = RegisterWindowMessageW(L"TaskbarCreated");
-        source_ = CreateWindowExW(0, MSFTEDIT_CLASS, L"",
+    HWND create_reader() const {
+        return CreateWindowExW(0, MSFTEDIT_CLASS, L"",
             WS_CHILD | WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_READONLY |
             ES_AUTOVSCROLL | ES_NOHIDESEL,
             0, 0, 0, 0, window_, nullptr, nullptr, nullptr);
+    }
+
+    HWND create_rich_view(std::string_view input) const {
+        // A fresh control keeps document styles separate from the themed source view.
+        HWND view = create_reader();
+        if (!view) return nullptr;
+        SendMessageW(view, EM_EXLIMITTEXT, 0, 16 * 1024 * 1024);
+        EDITSTREAM stream{reinterpret_cast<DWORD_PTR>(&input), 0, read_rtf};
+        SendMessageW(view, EM_STREAMIN, SF_RTF, reinterpret_cast<LPARAM>(&stream));
+        if (stream.dwError) {
+            DestroyWindow(view);
+            return nullptr;
+        }
+        SendMessageW(view, EM_SETSEL, 0, 0);
+        SendMessageW(view, EM_SCROLLCARET, 0, 0);
+        return view;
+    }
+
+    bool create_controls() {
+        taskbar_created_ = RegisterWindowMessageW(L"TaskbarCreated");
+        source_ = create_reader();
         status_ = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | SS_NOPREFIX,
             0, 0, 0, 0, window_, nullptr, nullptr, nullptr);
         preview_ = CreateWindowExW(0, L"BUTTON", L"Preview", WS_CHILD | WS_TABSTOP | BS_PUSHLIKE | BS_RADIOBUTTON,
@@ -491,7 +525,13 @@ private:
         MoveWindow(status_, padding, scale(17), std::max(0L, client.right - 2 * padding),
                    scale(26), TRUE);
         InvalidateRect(window_, nullptr, FALSE);
-        MoveWindow(source_, 0, header, client.right, std::max(0L, client.bottom - header), TRUE);
+        const auto body_height = std::max(0L, client.bottom - header);
+        MoveWindow(source_, 0, header, client.right, body_height, TRUE);
+        if (rich_) {
+            SendMessageW(rich_, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN,
+                         MAKELPARAM(padding, padding));
+            MoveWindow(rich_, 0, header, client.right, body_height, TRUE);
+        }
         client.top = header;
         web_.resize(client);
         return client;
@@ -510,22 +550,26 @@ private:
         }
     }
 
+    bool can_toggle_view() const {
+        return rich_ || (document_.has_rendered_view && document_.rendered_page && !web_failed_);
+    }
+
     void update_view() {
-        const bool can_toggle = document_.has_rendered_view && document_.rendered_page.has_value() && !web_failed_;
+        const bool can_toggle = can_toggle_view();
         SendMessageW(preview_, BM_SETCHECK, rendered_ ? BST_CHECKED : BST_UNCHECKED, 0);
         SendMessageW(toggle_, BM_SETCHECK, rendered_ ? BST_UNCHECKED : BST_CHECKED, 0);
         ShowWindow(preview_, can_toggle ? SW_SHOWNA : SW_HIDE);
         InvalidateRect(preview_, nullptr, FALSE);
         InvalidateRect(toggle_, nullptr, FALSE);
         ShowWindow(toggle_, can_toggle ? SW_SHOWNA : SW_HIDE);
-        const bool show_network = can_toggle && rendered_ &&
+        const bool show_network = can_toggle && rendered_ && document_.rendered_page &&
             document_.rendered_page->format == WebFormat::html;
         SendMessageW(network_, BM_SETCHECK, network_enabled_ ? BST_CHECKED : BST_UNCHECKED, 0);
         ShowWindow(network_, show_network ? SW_SHOWNA : SW_HIDE);
         const wchar_t* status = native_error_.empty() ? document_.notice.c_str() : native_error_.c_str();
         if (web_failed_ && document_.has_rendered_view) {
             status = L"Web preview unavailable. Showing source.";
-        } else if (document_.has_rendered_view && !document_.rendered_page) {
+        } else if (document_.has_rendered_view && !can_toggle) {
             status = L"Rendered preview unavailable. Showing source.";
         }
         SetWindowTextW(status_, status);
@@ -537,12 +581,13 @@ private:
             web_.show(window_, bounds, *web_page, network_enabled_);
         } else {
             web_.hide();
-            ShowWindow(source_, native_error_.empty() ? SW_SHOWNA : SW_HIDE);
+            if (rich_) ShowWindow(rich_, rendered_ ? SW_SHOWNA : SW_HIDE);
+            ShowWindow(source_, native_error_.empty() && !(rich_ && rendered_) ? SW_SHOWNA : SW_HIDE);
         }
     }
 
     void toggle() {
-        if (document_.has_rendered_view && document_.rendered_page && !web_failed_) {
+        if (can_toggle_view()) {
             rendered_ = !rendered_;
             update_view();
         }
@@ -612,6 +657,7 @@ private:
     bool resident_;
     HWND window_{};
     HWND source_{};
+    HWND rich_{};
     bool dark_ = false;
     HWND preview_{};
     HWND toggle_{};
