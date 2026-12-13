@@ -1,0 +1,398 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<style>
+:root {
+  --paper:light-dark(#fff,#1f2125); --ink:light-dark(#1d2738,#eef1f6);
+  --border:light-dark(#dfe4eb,#393d44); --muted:light-dark(#59687a,#a4adba);
+  --header:light-dark(#f0f3f8,#2c3036); --stripe:light-dark(#f9fafc,#23262b);
+  --hover:light-dark(#edf4fc,#303943); --accent:light-dark(#a64700,#ffb354);
+}
+* { box-sizing:border-box }
+body { margin:0; height:100vh; display:flex; flex-direction:column; background:var(--paper);
+       color:var(--ink); font:14px "Segoe UI",sans-serif }
+main { flex:1; min-height:0; overflow:auto; outline:none; position:relative; overflow-anchor:none }
+#sheet { position:relative; user-select:none }
+.row { display:flex; position:absolute; left:0; width:100%; background:var(--paper) }
+.row.alt { background:var(--stripe) }
+.row:hover { background:var(--hover) }
+.head { position:sticky; top:0; z-index:2; font-weight:600 }
+.head,.head:hover,.index { background:var(--header) }
+.cell,.index { flex:none; border-right:1px solid var(--border); border-bottom:1px solid var(--border);
+               line-height:inherit; white-space:pre; overflow:hidden; text-overflow:ellipsis; padding:0 12px }
+.index { position:sticky; left:0; z-index:1; color:var(--muted); font:inherit; font-variant-numeric:tabular-nums;
+         text-align:right; user-select:none; font-size:12px }
+.cell { cursor:cell; font-variant-numeric:tabular-nums }
+.head .cell,.index { cursor:pointer }
+.cell.selected { background:color-mix(in srgb,var(--accent) 13%,transparent);
+    box-shadow:inset var(--l,0px) 0 var(--accent),inset var(--r,0px) 0 var(--accent),
+               inset 0 var(--t,0px) var(--accent),inset 0 var(--b,0px) var(--accent) }
+.axis { color:var(--accent); background:color-mix(in srgb,var(--accent) 12%,var(--header)) }
+.head .cell { position:relative }
+.grip { position:absolute; inset:0 0 0 auto; width:7px; cursor:col-resize }
+.grip:hover { border-right:2px solid var(--accent) }
+footer,aside { display:flex; align-items:center; gap:14px; padding:8px 14px; border-top:1px solid var(--border);
+               background:var(--stripe); font-size:13px }
+footer { flex-wrap:wrap; color:var(--muted); gap:6px 16px }
+#summary { margin-right:auto; font-variant-numeric:tabular-nums }
+label { display:flex; align-items:center; gap:5px; white-space:nowrap }
+select,button { border:1px solid var(--border); border-radius:6px; background:var(--paper);
+                color:var(--ink); font:inherit; padding:3px 6px }
+button { cursor:pointer; width:28px; height:28px; padding:0; display:grid; place-items:center; flex:none }
+button:hover { color:var(--accent); border-color:currentColor }
+button[hidden] { display:none }
+button svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round }
+#feedback,#dimensions { color:var(--muted) }
+#dimensions { font-variant-numeric:tabular-nums }
+#feedback:empty { display:none }
+#value:empty { display:none }
+#close { margin-left:auto }
+aside[hidden] { display:none }
+#value { flex:1; min-width:0; max-height:24vh; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere }
+#address { color:var(--accent); font-weight:600; user-select:none }
+#empty { text-align:center; color:var(--muted); margin:32px }
+</style>
+<main tabindex="0" aria-label="Table preview"><div id="sheet" role="table"></div><div id="empty">Opening table…</div></main>
+<aside hidden>
+  <div id="address"></div>
+  <span id="dimensions"></span>
+  <button hidden id="copy" aria-label="Copy as table" title="Copy as table">
+    <svg viewBox="0 0 20 20"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M4 13H3a1 1 0 0 1-1-1V4a2 2 0 0 1 2-2h8a1 1 0 0 1 1 1v1"/></svg>
+  </button>
+  <span id="feedback" role="status"></span>
+  <div id="value" tabindex="0"></div>
+  <button id="close" title="Close details" aria-label="Close details">
+    <svg viewBox="0 0 20 20"><path d="M5 5l10 10M15 5L5 15"/></svg>
+  </button>
+</aside>
+<footer>
+  <span id="summary"></span>
+  <label><input type="checkbox" checked id="header">First row as header</label>
+  <label>Delimiter <select id="delimiter"><option value=",">Comma</option><option value="tab">Tab</option><option value=";">Semicolon</option></select></label>
+</footer>
+<script>
+addEventListener('DOMContentLoaded', () => {
+    const $ = id => document.getElementById(id);
+    const view = document.querySelector('main'), detail = document.querySelector('aside');
+    const header = $('header'), delimiter = $('delimiter'), sheet = $('sheet');
+    const data = $('data'), text = data.textContent;
+    delimiter.value = data.hasAttribute('data-tsv') ? 'tab' : ',';
+    data.remove();
+
+    // HTML parsing normalizes CRLF and CR to LF. Store offsets only, and unquote
+    // fields on demand. A sentinel after each index bounds the final record.
+    const fields = [], records = [];
+    let columns, widths, left, selected, frame, dragging;
+    const rowHeight = 32, headHeight = 37;
+    const maxColumns = 16384;
+    function scan(sep, limit = Infinity) {
+        fields.length = records.length = 0;
+        columns = 0;
+        let quoted = false, start = 0, first = 0;
+        for (let i = 0; i <= text.length; ++i) {
+            const ch = text[i];
+            if (i === text.length && start === i && first === fields.length) break;
+            if (quoted && ch === '"') {
+                if (text[i+1] === '"') ++i;
+                else quoted = false;
+            } else if (!quoted && i === start && ch === '"') {
+                quoted = true;
+            } else if (i === text.length || (!quoted && (ch === sep || ch === '\n'))) {
+                fields.push(start);
+                start = i + 1;
+                if (fields.length - first > maxColumns) return false;
+                if (ch === sep) continue;
+                records.push(first);
+                columns = Math.max(columns, fields.length - first);
+                first = fields.length;
+                if (records.length === limit) break;
+            }
+        }
+        records.push(fields.length);
+        fields.push(start);
+        return true;
+    }
+    function read(row, col) {
+        const index = records[row] + col;
+        if (index >= records[row+1]) return '';
+        const raw = text.slice(fields[index], fields[index+1] - 1);
+        return raw.length >= 2 && raw.startsWith('"') && raw.endsWith('"')
+            ? raw.slice(1,-1).replaceAll('""','"') : raw;
+    }
+    function columnName(col) {
+        let name = '';
+        for (let n = col+1; n; n = Math.floor((n-1)/26))
+            name = String.fromCharCode(65 + (n-1)%26) + name;
+        return name;
+    }
+    function count() { return records.length - 1 - Number(header.checked); }
+    function measure() {
+        const canvas = document.createElement('canvas').getContext('2d');
+        canvas.font = '14px "Segoe UI"';
+        widths = new Array(columns).fill(100);
+        // Limit measurement work on very wide exports.
+        for (let r = 0; r < Math.min(records.length-1, 100) && records[r] < 20000; ++r) {
+            for (let c = 0; c < records[r+1]-records[r]; ++c) {
+                if (widths[c] >= 320) continue;
+                const sample = read(r,c).slice(0,80);
+                widths[c] = Math.min(320, Math.max(widths[c], Math.ceil(canvas.measureText(sample).width)+32));
+            }
+        }
+    }
+    function sizeSheet() {
+        left = [Math.max(54, String(count()).length*8+24)];
+        for (const width of widths) left.push(left.at(-1)+width);
+        sheet.style.width = left.at(-1)+'px';
+        // Stay below Chromium's maximum layout dimension even for very short records.
+        sheet.style.height = headHeight + Math.min(16000000, count()*rowHeight)+'px';
+        sheet.setAttribute('aria-rowcount',count()+1);
+        sheet.setAttribute('aria-colcount',columns+1);
+    }
+    function makeRow(row, y, first, end) {
+        const head = row < 0, node = document.createElement('div');
+        const n = row + 1 - Number(header.checked);
+        node.className = head ? 'row head' : n%2 ? 'row' : 'row alt';
+        node.setAttribute('role','row');
+        node.setAttribute('aria-rowindex',head ? 1 : n+1);
+        node.style.lineHeight = ((head ? headHeight : rowHeight) - 1)+'px';
+        if (!head) node.style.top = y+'px';
+        const index = document.createElement('div');
+        index.className = 'index';
+        index.style.width = left[0]+'px';
+        index.textContent = head ? '#' : n;
+        index.setAttribute('role','rowheader');
+        node.dataset.row = head ? 0 : n;
+        index.dataset.col = -1;
+        node.append(index);
+        for (let c = first; c < end; ++c) {
+            const cell = document.createElement('div');
+            cell.className = 'cell';
+            cell.dataset.col = c;
+            cell.setAttribute('role', head ? 'columnheader' : 'cell');
+            cell.setAttribute('aria-colindex',c+2);
+            cell.style.width = widths[c]+'px';
+            if (c === first) cell.style.marginLeft = left[c]-left[0]+'px';
+            const r = head ? 0 : row;
+            const value = head && !header.checked ? columnName(c) : read(r,c);
+            cell.textContent = value.slice(0,1024).replaceAll('\n',' ↵ ') || (head ? columnName(c) : '');
+            if (head) {
+                cell.title = value.slice(0,1024);
+                const grip = document.createElement('div');
+                grip.className = 'grip';
+                cell.append(grip);
+            }
+            node.append(cell);
+        }
+        return node;
+    }
+    function draw() {
+        frame = 0;
+        if (!columns) return;
+        const x = view.scrollLeft, y = view.scrollTop;
+        let first = 0;
+        while (first+1 < columns && left[first+1] <= x + left[0]) ++first;
+        let end = first;
+        while (end < columns && left[end] < x + view.clientWidth + 100) ++end;
+        const height = Math.max(0,view.clientHeight - headHeight);
+        const logical = logicalTop();
+        const start = Math.max(0,Math.floor(logical / rowHeight)-3);
+        const stop = Math.min(count(),Math.ceil((logical+height)/rowHeight)+3);
+        const rows = document.createDocumentFragment();
+        rows.append(makeRow(-1,0,first,end));
+        for (let i=start; i<stop; ++i)
+            rows.append(makeRow(i+Number(header.checked), headHeight+i*rowHeight+y-logical, first,end));
+        sheet.replaceChildren(rows);
+        if (selected) paintSelection();
+    }
+    function schedule() { if (!frame) frame = requestAnimationFrame(draw); }
+    function closeDetail() {
+        selected = null;
+        detail.hidden = true;
+        $('value').textContent = '';
+        paintSelection();
+    }
+    function reset() {
+        closeDetail();
+        view.scrollTo(0,0);
+        sheet.replaceChildren();
+        const valid = scan(delimiter.value === 'tab' ? '\t' : delimiter.value);
+        $('empty').hidden = valid && !!columns;
+        if (!valid || !columns) {
+            columns = 0;
+            sheet.style.height = sheet.style.width = '0px';
+            $('empty').textContent = valid ? 'Empty file' : 'More than 16,384 columns. Choose another delimiter or switch to Source.';
+            $('summary').textContent = '';
+            return;
+        }
+        $('summary').textContent = count().toLocaleString() + (count() === 1 ? ' row' : ' rows') +
+            ' · ' + columns.toLocaleString() + (columns === 1 ? ' column' : ' columns');
+        measure();
+        sizeSheet();
+        draw();
+    }
+
+    // Prefer a semicolon only when it consistently separates the sample.
+    if (delimiter.value === ',') {
+        const score = sep => {
+            if (!scan(sep, 20)) return 0;
+            const widths = records.slice(1).map((end,i) => end-records[i]);
+            const matching = widths.filter(n => n > 1 && n === widths[0]).length;
+            return matching ? matching + widths[0]/(maxColumns+1) : 0;
+        };
+        if (score(';') > score(',')) delimiter.value = ';';
+    }
+    header.onchange = delimiter.onchange = reset;
+    $('close').onclick = closeDetail;
+    view.onscroll = schedule;
+    new ResizeObserver(schedule).observe(view);
+    // Rows use their displayed numbers (1-based); columns use zero-based offsets.
+    function logicalTop() {
+        const distance = count()*rowHeight - Math.max(0,view.clientHeight-headHeight);
+        return Math.max(0,distance)*view.scrollTop / Math.max(1,view.scrollHeight-view.clientHeight);
+    }
+    function paintSelection() {
+        for (const row of sheet.children) {
+            const n = Number(row.dataset.row);
+            const inside = selected && n >= selected.top && n <= selected.bottom;
+            row.firstChild.classList.toggle('axis', !!inside);
+            for (const cell of row.querySelectorAll('.cell')) {
+                const c = Number(cell.dataset.col);
+                const across = selected && c >= selected.left && c <= selected.right;
+                cell.classList.toggle('axis', !n && !!across);
+                if (!n) continue;
+                const active = !!(inside && across);
+                cell.classList.toggle('selected', active);
+                cell.setAttribute('aria-selected', active);
+                if (!active) continue;
+                cell.style.setProperty('--l', c === selected.left ? '2px' : '0px');
+                cell.style.setProperty('--r', c === selected.right ? '-2px' : '0px');
+                cell.style.setProperty('--t', n === selected.top ? '2px' : '0px');
+                cell.style.setProperty('--b', n === selected.bottom ? '-2px' : '0px');
+            }
+        }
+    }
+    function select(row, col, endRow = row, endCol = col) {
+        if (!count()) return;
+        const top = row ? Math.min(row,endRow) : 1;
+        const bottom = row ? Math.max(row,endRow) : count();
+        const l = col < 0 ? 0 : Math.min(col,endCol);
+        const right = col < 0 ? columns-1 : Math.max(col,endCol);
+        if (selected?.top === top && selected.bottom === bottom &&
+            selected.left === l && selected.right === right) return;
+        selected = {top,bottom,left:l,right};
+        const multi = top !== bottom || l !== right;
+        $('address').textContent = columnName(l)+top + (multi ? ':'+columnName(right)+bottom : '');
+        const rows = bottom - top + 1, cols = right - l + 1;
+        $('dimensions').hidden = !multi;
+        $('dimensions').textContent = multi
+            ? `${rows.toLocaleString()} × ${cols.toLocaleString()} = ${(rows * cols).toLocaleString()} cells selected` : '';
+        $('copy').hidden = !multi;
+        $('feedback').textContent = '';
+        $('value').textContent = multi ? '' : read(top-1+Number(header.checked),l);
+        $('value').scrollTop = 0;
+        detail.hidden = false;
+        paintSelection();
+    }
+
+    let autoFrame;
+    function extend() {
+        autoFrame = 0;
+        if (!dragging || dragging.resize) return;
+        const {row,col,x,y} = dragging;
+        const width = view.clientWidth, height = view.clientHeight;
+        const dx = col < 0 ? 0 : x < left[0] ? -16 : x >= width ? 16 : 0;
+        const dy = !row ? 0 : y < headHeight ? -rowHeight : y >= height ? rowHeight : 0;
+        if (dx || dy) {
+            view.scrollBy(dx,dy);
+            autoFrame = requestAnimationFrame(extend);
+        }
+        const pos = view.scrollLeft + Math.max(left[0], Math.min(width-1,x));
+        let c = 0;
+        while (c+1 < columns && left[c+1] <= pos) ++c;
+        const offset = Math.max(0,Math.min(height-1,y)-headHeight);
+        select(row,col,Math.min(count(),1+Math.floor((logicalTop()+offset)/rowHeight)),c);
+    }
+    sheet.onpointerdown = e => {
+        const cell = e.target.closest('[data-col]');
+        if (!cell || e.button || !e.isPrimary || e.pointerType === 'touch') return;
+        e.preventDefault();
+        view.focus({preventScroll:true});
+        getSelection().removeAllRanges();
+        const col = Number(cell.dataset.col), row = Number(cell.parentNode.dataset.row);
+        if (e.target.classList.contains('grip')) {
+            dragging = {resize:true,col,x:e.clientX,width:widths[col]};
+        } else {
+            dragging = {row,col,x:e.clientX,y:e.clientY};
+            select(row,col);
+        }
+        view.setPointerCapture(e.pointerId);
+    };
+    sheet.onclick = e => {
+        // Touch taps and programmatic clicks have no mouse capture.
+        if (e.detail && e.pointerType !== 'touch') return;
+        const cell = e.target.closest('[data-col]');
+        if (cell) select(Number(cell.parentNode.dataset.row),Number(cell.dataset.col));
+    };
+    view.onpointermove = e => {
+        if (!dragging) return;
+        if (dragging.resize) {
+            widths[dragging.col] = Math.round(Math.max(60,Math.min(900,dragging.width+e.clientX-dragging.x)));
+            sizeSheet();
+            schedule();
+        } else {
+            dragging.x = e.clientX;
+            dragging.y = e.clientY;
+            if (!autoFrame) extend();
+        }
+    };
+    view.onlostpointercapture = () => {
+        dragging = null;
+        cancelAnimationFrame(autoFrame);
+        autoFrame = 0;
+    };
+
+    function canCopy() {
+        if (!selected) return false;
+        const {top,bottom,left:l,right} = selected;
+        // A ragged file can describe a very large, mostly empty rectangle.
+        if ((bottom-top+1)*(right-l+1) <= 2000000) return true;
+        $('feedback').textContent = 'Select at most 2 million cells to copy.';
+        return false;
+    }
+    function copyTable(event) {
+        if (!selected || !event.clipboardData) return;
+        const {top,bottom,left:l,right} = selected;
+        const plain = [], html = ['<table style="white-space:pre">'];
+        for (let r=top; r<=bottom; ++r) {
+            const fields = [], cells = [];
+            for (let c=l; c<=right; ++c) {
+                const value = read(r-1+Number(header.checked),c);
+                fields.push(/["\t\n]/.test(value) ? '"' + value.replaceAll('"','""') + '"' : value);
+                const safe = value.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+                cells.push('<td>' + safe.replaceAll('\n','<br style="mso-data-placement:same-cell">') + '</td>');
+            }
+            plain.push(fields.join('\t'));
+            html.push('<tr>'+cells.join('')+'</tr>');
+        }
+        html.push('</table>');
+        event.clipboardData.setData('text/plain',plain.join('\r\n'));
+        event.clipboardData.setData('text/html',html.join(''));
+        event.preventDefault();
+        $('feedback').textContent = 'Copied';
+    }
+    document.addEventListener('copy', e => {
+        if (getSelection().isCollapsed && canCopy()) copyTable(e);
+    });
+    $('copy').onclick = () => {
+        if (!canCopy()) return;
+        getSelection().removeAllRanges();
+        $('feedback').textContent = '';
+        // Use the user-initiated copy event without granting clipboard permissions.
+        document.execCommand('copy');
+        if (!$('feedback').textContent) $('feedback').textContent = 'Copy unavailable';
+    };
+
+    reset();
+    view.focus();
+});
+</script>

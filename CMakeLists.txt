@@ -48,6 +48,7 @@ FetchContent_MakeAvailable(webview2 markdown_it highlightjs dxf pdfjs)
 set(pdf_bundle "${pdfjs_SOURCE_DIR}/build/pdf.min.mjs")
 set(pdf_worker "${pdfjs_SOURCE_DIR}/build/pdf.worker.min.mjs")
 set(pdf_license "${pdfjs_SOURCE_DIR}/LICENSE")
+set(table_shell "${CMAKE_CURRENT_SOURCE_DIR}/src/table_preview.html")
 set(pdf_shell "${CMAKE_CURRENT_SOURCE_DIR}/src/pdf_preview.html")
 set(dxf_bundle "${dxf_SOURCE_DIR}/dist/dxf-parser.js")
 set(dxf_license "${dxf_SOURCE_DIR}/LICENSE")
@@ -75,7 +76,7 @@ set(markdown_bundle "${markdown_it_SOURCE_DIR}/dist/browser/markdown-it.umd.min.
 set(markdown_shell "${CMAKE_CURRENT_SOURCE_DIR}/src/markdown_preview.html")
 set(markdown_license "${markdown_it_SOURCE_DIR}/LICENSE")
 set(resource_hashes "")
-foreach(asset IN ITEMS pdf_bundle pdf_worker pdf_license pdf_shell
+foreach(asset IN ITEMS table_shell pdf_bundle pdf_worker pdf_license pdf_shell
                        image_shell dxf_bundle dxf_license markdown_bundle markdown_shell markdown_license source_shell
                        highlight_bundle highlight_light highlight_dark highlight_license highlight_helper)
     file(SHA256 "${${asset}}" asset_hash)

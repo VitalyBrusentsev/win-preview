@@ -173,10 +173,7 @@ public:
         }
         const auto title = path.filename().wstring() + L" — " + app_name;
         SetWindowTextW(window_, title.c_str());
-        gutter_.reset(document_.source);
-        SetWindowTextW(source_, document_.source.c_str());
-        apply_source_color();
-        SendMessageW(source_, EM_SETSEL, 0, 0);
+        source_loaded_ = false;
         if (rich_) DestroyWindow(rich_);
         rich_ = document_.rtf.empty() ? nullptr : create_rich_view(document_.rtf);
         std::string{}.swap(document_.rtf);
@@ -582,16 +579,24 @@ private:
         }
         SetWindowTextW(status_, status);
         ShowWindow(status_, *status ? SW_SHOWNA : SW_HIDE);
-        const auto bounds = layout();
         const auto& web_page = rendered_ ? document_.rendered_page : document_.highlighted_source;
         const bool use_web = web_page && !web_failed_;
         const bool native_text = !use_web && native_error_.empty() && !(rich_ && rendered_);
+        // Avoid laying out large text files in Rich Edit until Source is requested.
+        if (native_text && !source_loaded_) {
+            gutter_.reset(document_.source);
+            SetWindowTextW(source_, document_.source.c_str());
+            apply_source_color();
+            SendMessageW(source_, EM_SETSEL, 0, 0);
+            source_loaded_ = true;
+        }
+        const auto bounds = layout();
         gutter_.show(native_text);
         if (use_web) {
             ShowWindow(source_, SW_HIDE);
             web_.show(window_, bounds, *web_page, network_enabled_);
         } else {
-            web_.hide();
+            if (!web_.set_table_visible(false)) web_.hide();
             if (rich_) ShowWindow(rich_, rendered_ ? SW_SHOWNA : SW_HIDE);
             ShowWindow(source_, native_text ? SW_SHOWNA : SW_HIDE);
         }
@@ -691,6 +696,7 @@ private:
     UINT taskbar_created_{};
     PreviewDocument document_;
     std::wstring native_error_;
+    bool source_loaded_ = false;
     bool rendered_ = false;
     bool web_failed_ = false;
     bool network_enabled_ = false;

@@ -182,6 +182,30 @@ std::optional<RenderedPage> render_html(std::wstring_view source) {
     return RenderedPage{std::wstring(source), WebFormat::html};
 }
 
+std::optional<RenderedPage> render_table(std::wstring_view source, bool tsv) {
+    const auto shell = resource_bytes(TABLE_SHELL_RESOURCE);
+    if (!shell) return std::nullopt;
+    // Share a single UTF-8 response. Only & and < can start markup in text content.
+    auto page = std::make_shared<std::string>(*shell);
+    page->append(tsv ? "<div hidden id=data data-tsv>" : "<div hidden id=data>");
+    const auto length = static_cast<int>(source.size());
+    if (length) {
+        const int size = WideCharToMultiByte(CP_UTF8, 0, source.data(), length, nullptr, 0, nullptr, nullptr);
+        if (!size) return std::nullopt;
+        std::string bytes(size, 0);
+        if (!WideCharToMultiByte(CP_UTF8, 0, source.data(), length, bytes.data(), size, nullptr, nullptr))
+            return std::nullopt;
+        page->reserve(page->size() + size + 6);
+        for (char ch : bytes) {
+            if (ch == '&') page->append("&amp;");
+            else if (ch == '<') page->append("&lt;");
+            else page->push_back(ch);
+        }
+    }
+    page->append("</div>");
+    return RenderedPage{{}, WebFormat::table, std::move(page)};
+}
+
 std::optional<RenderedPage> render_source(std::wstring_view source, std::wstring_view language) {
     static const auto shell = resource_text(SOURCE_SHELL_RESOURCE);
     if (!shell || highlighting_assets().empty()) {
@@ -360,6 +384,14 @@ std::variant<PreviewDocument, std::wstring> load_preview(const std::filesystem::
     const bool html = web_format && handler->render == render_html;
     if (!source || (!html && !is_text(*source))) {
         return L"No preview is available for this file.";
+    }
+
+    if (!truncated && (extension == L".csv" || extension == L".tsv")) {
+        PreviewDocument table;
+        table.source = std::move(*source);
+        table.has_rendered_view = true;
+        table.rendered_page = render_table(table.source, extension == L".tsv");
+        return table;
     }
 
     auto rendered = web_format && bytes.size() <= render_limit && !truncated ? handler->render(*source) : std::nullopt;

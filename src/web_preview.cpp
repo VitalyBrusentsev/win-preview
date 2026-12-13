@@ -87,6 +87,9 @@ std::wstring response_headers(WebFormat format, bool network) {
 void WebPreview::show(HWND host, const RECT& bounds, const RenderedPage& page, bool network_enabled) {
     host_ = host;
     bounds_ = bounds;
+    // Source toggles reuse this document only. Opening another file always calls hide().
+    if (page.format == WebFormat::table && page_.utf8_html == page.utf8_html &&
+        set_table_visible(true)) return;
     page_ = page;
     network_enabled_ = network_enabled && page.format == WebFormat::html;
     requested_ = true;
@@ -113,6 +116,7 @@ void WebPreview::navigate() {
     switch (page_.format) {
     case WebFormat::html: path = L"document/html/"; break;
     case WebFormat::markdown: path = L"document/markdown/"; break;
+    case WebFormat::table: path = L"document/table/"; break;
     case WebFormat::pdf: path = L"document/pdf/"; break;
     case WebFormat::image: path = L"document/image/"; break;
     case WebFormat::source: path = L"document/source/"; break;
@@ -129,6 +133,11 @@ void WebPreview::navigate() {
     }
     resize(bounds_);
     controller_->put_IsVisible(TRUE);
+}
+
+bool WebPreview::set_table_visible(bool visible) {
+    return requested_ && !pending_ && page_.format == WebFormat::table && controller_ &&
+        SUCCEEDED(controller_->put_IsVisible(visible));
 }
 
 void WebPreview::hide() {
@@ -378,7 +387,7 @@ HRESULT WebPreview::configure(ICoreWebView2Controller* controller) {
                 }
                 const bool dismiss = key == VK_ESCAPE ||
                     ((page_.format == WebFormat::source || page_.format == WebFormat::image ||
-                      page_.format == WebFormat::pdf) && key == VK_SPACE && !control && !shift);
+                      page_.format == WebFormat::pdf || page_.format == WebFormat::table) && key == VK_SPACE && !control && !shift);
                 if (host_ && (toggle || dismiss)) {
                     args->put_Handled(TRUE);
                     if (!physical.WasKeyDown) {

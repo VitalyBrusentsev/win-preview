@@ -12,6 +12,7 @@ class WebPreview {
 public:
     void show(HWND host, const RECT& bounds, const RenderedPage& page, bool network_enabled);
     void hide();
+    bool set_table_visible(bool visible);
     void set_line_numbers(bool enabled);
     static constexpr UINT lines_message = WM_APP + 5;
     void resize(const RECT& bounds);

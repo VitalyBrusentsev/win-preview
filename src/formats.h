@@ -6,7 +6,7 @@
 #include <string>
 #include <variant>
 
-enum class WebFormat { markdown, html, source, image, pdf };
+enum class WebFormat { markdown, html, source, image, pdf, table };
 
 struct RenderedPage {
     std::wstring html;
