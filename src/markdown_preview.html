@@ -1,0 +1,42 @@
+<style>
+  :root { color-scheme: light dark; }
+  body { max-width: 52rem; margin: 2rem auto; padding: 0 1.5rem;
+         font: 16px/1.65 "Segoe UI", sans-serif; overflow-wrap: anywhere; }
+  pre { background: color-mix(in srgb, CanvasText 8%, Canvas); padding: 1rem; overflow: auto; }
+  code { font-family: Consolas, monospace; }
+  blockquote { margin-inline: 0; border-inline-start: .2rem solid GrayText; padding-inline: 1rem; }
+  td, th { border: 1px solid GrayText; padding: .35rem .65rem; }
+  table { border-collapse: collapse; }
+  img { max-width: 100%; }
+</style>
+<main id="preview"></main>
+<script>
+  function taskLists(markdown) {
+    markdown.core.ruler.after("inline", "task_lists", state => {
+      for (let i = 2; i < state.tokens.length; i++) {
+        const [item, paragraph, inline] = state.tokens.slice(i - 2, i + 1);
+        const first = inline.children?.[0];
+        if (item.type !== "list_item_open" || paragraph.type !== "paragraph_open" ||
+            inline.type !== "inline" || first?.type !== "text") continue;
+        const marker = /^\[([ xX])\][ \t\n]/.exec(first.content);
+        if (!marker) continue;
+        first.content = first.content.slice(marker[0].length);
+        const checkbox = new state.Token("html_inline", "", 0);
+        const checked = marker[1] !== " " ? " checked" : "";
+        checkbox.content = `<input aria-label="Task" type="checkbox" disabled${checked}> `;
+        inline.children.unshift(checkbox);
+      }
+    });
+  }
+
+  addEventListener("DOMContentLoaded", () => {
+    const source = document.querySelector("#markdown-source");
+    const markdown = window.markdownit({
+      html: false,
+      linkify: true,
+      highlight: window.highlightPreviewCode
+    }).use(taskLists);
+    document.querySelector("#preview").innerHTML = markdown.render(source.textContent);
+    source.remove();
+  });
+</script>

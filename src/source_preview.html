@@ -1,0 +1,14 @@
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; }
+  pre { margin: 0; padding: 1rem; white-space: pre-wrap; overflow-wrap: anywhere;
+        tab-size: 4; font: 15px/1.5 Consolas, monospace; }
+  code { font: inherit; }
+</style>
+<script>
+  addEventListener("DOMContentLoaded", () => {
+    const code = document.querySelector("#source-code");
+    const highlighted = highlightPreviewCode(code.textContent, code.dataset.language);
+    if (highlighted) code.innerHTML = highlighted;
+  });
+</script>

@@ -1,0 +1,159 @@
+<style>
+  :root { color-scheme: light dark; font: 14px "Segoe UI", sans-serif; }
+  body { margin: 0; overflow: hidden; background: light-dark(#edf0f4, #15171a); }
+  img, svg { position: absolute; left: 50%; top: 50%; transform-origin: 0 0;
+             cursor: grab; touch-action: none; user-select: none; }
+  img { background: repeating-conic-gradient(#ddd 0 25%, #fff 0 50%) 0 / 20px 20px; }
+  svg { color: light-dark(#233450, #d2e5ff); }
+  img:active, svg:active { cursor: grabbing; }
+  output { position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%);
+           padding: 6px 12px; border-radius: 12px; background: Canvas; }
+  output:empty { display: none; }
+</style>
+<output></output>
+<script>
+const notice = document.querySelector("output");
+
+function fitView(element, width, height) {
+  if (!(width > 0 && height > 0)) throw Error("Empty image");
+  element.style.width = width + "px";
+  element.style.height = height + "px";
+  element.draggable = false;
+  let zoom, x, y, fit;
+  function draw() {
+    element.style.transform = `translate(${x}px, ${y}px) scale(${zoom}) translate(-50%, -50%)`;
+  }
+  function reset() {
+    fit = Math.min((innerWidth - 32) / width, (innerHeight - 32) / height);
+    zoom = element.matches("img") && !element.src.startsWith("data:image/svg") ? Math.min(1, fit) : fit;
+    x = y = 0;
+    draw();
+  }
+  reset();
+  addEventListener("resize", reset);
+  addEventListener("dblclick", reset);
+  addEventListener("wheel", event => {
+    if (event.ctrlKey) return;
+    event.preventDefault();
+    const next = Math.max(fit / 16, Math.min(fit * 64, zoom * Math.exp(-event.deltaY / 500)));
+    x += (event.clientX - innerWidth / 2 - x) * (1 - next / zoom);
+    y += (event.clientY - innerHeight / 2 - y) * (1 - next / zoom);
+    zoom = next;
+    draw();
+  }, { passive: false });
+  element.onpointerdown = event => element.setPointerCapture(event.pointerId);
+  element.onpointermove = event => {
+    if (!element.hasPointerCapture(event.pointerId)) return;
+    x += event.movementX;
+    y += event.movementY;
+    draw();
+  };
+}
+
+function renderDrawing(text) {
+  const drawing = new DxfParser().parseSync(text);
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  let remaining = 50000;
+  const skipped = new Set();
+  function add(parent, tag, attributes) {
+    const node = document.createElementNS(ns, tag);
+    for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+    parent.append(node);
+    return node;
+  }
+  const point = p => `${p.x} ${p.y}`;
+  function segment(a, b) {
+    if (!a.bulge) return "L" + point(b);
+    const radius = Math.hypot(a.x - b.x, a.y - b.y) * Math.abs(a.bulge + 1 / a.bulge) / 4;
+    return `A${radius} ${radius} 0 ${Number(Math.abs(a.bulge) > 1)} ${Number(a.bulge > 0)} ${point(b)}`;
+  }
+  function plot(parent, entity, depth) {
+    if (--remaining < 0 || depth > 16) throw Error("Drawing too complex");
+    if (entity.visible === false || entity.inPaperSpace) return;
+    const style = { "vector-effect": "non-scaling-stroke" };
+    if (entity.color && entity.color !== 0xffffff) {
+      style.stroke = "#" + (entity.color & 0xffffff).toString(16).padStart(6, "0");
+    }
+    switch (entity.type) {
+      case "LINE":
+      case "POLYLINE":
+      case "LWPOLYLINE": {
+        const vertices = entity.vertices;
+        if (!vertices.length) return;
+        let d = "M" + point(vertices[0]);
+        for (let i = 1; i < vertices.length; i++) d += segment(vertices[i - 1], vertices[i]);
+        if (entity.shape) d += segment(vertices.at(-1), vertices[0]) + "Z";
+        add(parent, "path", { ...style, d });
+        break;
+      }
+      case "CIRCLE":
+      case "ARC":
+      case "ELLIPSE": {
+        const { center, radius, majorAxisEndPoint: axis } = entity;
+        const rx = axis ? Math.hypot(axis.x, axis.y) : radius;
+        const ry = axis ? rx * entity.axisRatio : rx;
+        const angle = axis ? Math.atan2(axis.y, axis.x) * 180 / Math.PI : 0;
+        const transform = `translate(${point(center)}) rotate(${angle})`;
+        const start = entity.startAngle ?? 0;
+        const end = entity.endAngle ?? 2 * Math.PI;
+        const span = end - start + (end < start ? 2 * Math.PI : 0);
+        if (entity.type === "CIRCLE" || span >= 2 * Math.PI - 1e-7) {
+          add(parent, "ellipse", { ...style, transform, rx, ry });
+        } else {
+          const at = t => `${rx * Math.cos(t)} ${ry * Math.sin(t)}`;
+          const d = `M${at(start)} A${rx} ${ry} 0 ${Number(span > Math.PI)} 1 ${at(end)}`;
+          add(parent, "path", { ...style, transform, d });
+        }
+        break;
+      }
+      case "TEXT":
+      case "MTEXT": {
+        const transform = `translate(${point(entity.startPoint || entity.position)}) rotate(${entity.rotation || 0}) scale(1 -1)`;
+        const label = add(parent, "text", { transform, "font-size": entity.textHeight || entity.height || 1,
+          fill: style.stroke || "currentColor", stroke: "none" });
+        label.textContent = entity.text;
+        break;
+      }
+      case "INSERT": {
+        const block = drawing.blocks?.[entity.name];
+        if (!block?.entities) { skipped.add("INSERT"); break; }
+        const base = block.position || { x: 0, y: 0 };
+        const transform = `translate(${point(entity.position)}) rotate(${entity.rotation || 0})
+          scale(${entity.xScale || 1} ${entity.yScale || 1}) translate(${-base.x} ${-base.y})`;
+        const group = add(parent, "g", { transform });
+        for (const child of block.entities) plot(group, child, depth + 1);
+        break;
+      }
+      default: skipped.add(entity.type);
+    }
+  }
+  const model = add(svg, "g", { transform: "scale(1 -1)", fill: "none", stroke: "currentColor" });
+  for (const entity of drawing.entities) plot(model, entity, 0);
+  document.body.prepend(svg);
+  const bounds = svg.getBBox();
+  const span = Math.max(bounds.width, bounds.height);
+  if (!span || !Number.isFinite(span)) throw Error("Empty drawing");
+  const pad = span * 0.02;
+  const width = bounds.width + 2 * pad;
+  const height = bounds.height + 2 * pad;
+  svg.setAttribute("viewBox", [bounds.x - pad, bounds.y - pad, width, height].join(" "));
+  fitView(svg, 1000 * width / span, 1000 * height / span);
+  if (skipped.size) notice.textContent = "Skipped " + [...skipped].join(", ");
+}
+
+async function preview() {
+  const image = document.querySelector("img");
+  if (image) {
+    await image.decode();
+    fitView(image, image.naturalWidth, image.naturalHeight);
+  } else {
+    renderDrawing(document.querySelector("#drawing").textContent);
+  }
+}
+preview().catch(() => {
+  document.querySelector("img, svg")?.remove();
+  notice.textContent = document.querySelector("#drawing") ?
+    "Could not render this DXF. Select Source to inspect it." : "Could not decode this image.";
+});
+</script>
