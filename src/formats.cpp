@@ -89,7 +89,7 @@ bool is_text(std::wstring_view text) {
     });
 }
 
-std::optional<std::wstring> resource_text(WORD id) {
+std::optional<std::string_view> resource_bytes(WORD id) {
     const HMODULE module = GetModuleHandleW(nullptr);
     const HRSRC resource = FindResourceW(module, MAKEINTRESOURCEW(id), RT_RCDATA);
     if (!resource) {
@@ -99,7 +99,44 @@ std::optional<std::wstring> resource_text(WORD id) {
     if (!data) {
         return std::nullopt;
     }
-    return from_multibyte({data, SizeofResource(module, resource)}, CP_UTF8, MB_ERR_INVALID_CHARS);
+    return std::string_view(data, SizeofResource(module, resource));
+}
+
+std::optional<std::wstring> resource_text(WORD id) {
+    const auto bytes = resource_bytes(id);
+    if (!bytes) return std::nullopt;
+    return from_multibyte(*bytes, CP_UTF8, MB_ERR_INVALID_CHARS);
+}
+
+std::variant<PreviewDocument, std::wstring> load_pdf(std::string_view bytes) {
+    if (bytes.substr(0, 1024).find("%PDF-") == std::string_view::npos)
+        return L"Invalid PDF header.";
+    const auto bundle = resource_bytes(PDF_BUNDLE_RESOURCE);
+    const auto worker = resource_bytes(PDF_WORKER_RESOURCE);
+    const auto shell = resource_bytes(PDF_SHELL_RESOURCE);
+    if (!bundle || !worker || !shell) return L"PDF viewer unavailable.";
+
+    // Only the bundled code is executable. Encode the file as inert script data.
+    const auto* data = reinterpret_cast<const BYTE*>(bytes.data());
+    const auto size = static_cast<DWORD>(bytes.size());
+    constexpr DWORD flags = CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF;
+    DWORD count{};
+    if (!CryptBinaryToStringA(data, size, flags, nullptr, &count)) return L"PDF encoding failed.";
+    auto page = std::make_shared<std::string>();
+    page->reserve(count + bundle->size() + worker->size() + shell->size() + 256);
+    page->append(*shell);
+    page->append("<script type=module>").append(*bundle).append("\n</script>");
+    page->append("<script type=text/plain id=worker>").append(*worker).append("</script>");
+    page->append("<script type=text/plain id=data>");
+    const auto offset = page->size();
+    page->resize(offset + count);
+    if (!CryptBinaryToStringA(data, size, flags, page->data() + offset, &count))
+        return L"PDF encoding failed.";
+    page->resize(offset + count);
+    page->append("</script>");
+    PreviewDocument document;
+    document.rendered_page = RenderedPage{{}, WebFormat::pdf, std::move(page)};
+    return document;
 }
 
 void append_html_text(std::wstring& html, std::wstring_view text) {
@@ -275,9 +312,11 @@ std::variant<PreviewDocument, std::wstring> load_preview(const std::filesystem::
     }
     std::string bytes;
     constexpr size_t chunk = 64 * 1024;
-    while (bytes.size() <= preview_limit) {
+    const bool pdf = extension == L".pdf";
+    const size_t limit = pdf ? 64 * render_limit : preview_limit;
+    while (bytes.size() <= limit) {
         const size_t offset = bytes.size();
-        const size_t count = std::min(chunk, preview_limit + 1 - offset);
+        const size_t count = std::min(chunk, limit + 1 - offset);
         bytes.resize(offset + count);
         stream.read(bytes.data() + offset, static_cast<std::streamsize>(count));
         if (stream.bad() || (stream.fail() && !stream.eof())) {
@@ -286,7 +325,11 @@ std::variant<PreviewDocument, std::wstring> load_preview(const std::filesystem::
         bytes.resize(offset + static_cast<size_t>(stream.gcount()));
         if (stream.eof()) break;
     }
-    const bool truncated = bytes.size() > preview_limit;
+    const bool truncated = bytes.size() > limit;
+    if (pdf) {
+        if (truncated) return L"This PDF exceeds the 64 MiB preview limit.";
+        return load_pdf(bytes);
+    }
     if (truncated) {
         if (is_image) return L"This image exceeds the 16 MiB preview limit.";
         bytes.resize(preview_limit);

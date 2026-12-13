@@ -37,7 +37,18 @@ endif()
 FetchContent_Declare(dxf URL "${dxf_url}" DOWNLOAD_NAME dxf.tgz
     URL_HASH SHA256=7d0dd662abab9a3e9a0335a5ff9c112f637c6c994be4961d04fc44ddbcb7c489
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE SOURCE_SUBDIR unused)
-FetchContent_MakeAvailable(webview2 markdown_it highlightjs dxf)
+set(pdfjs_url "https://registry.npmjs.org/pdfjs-dist/-/pdfjs-dist-6.5.438.tgz")
+if(EXISTS "${CMAKE_SOURCE_DIR}/build/downloads/pdfjs.tgz")
+    set(pdfjs_url "${CMAKE_SOURCE_DIR}/build/downloads/pdfjs.tgz")
+endif()
+FetchContent_Declare(pdfjs URL "${pdfjs_url}"
+    URL_HASH SHA256=7461aefcd27c4ef0dd76f9ca5760f09466eb6b3f934432670c12132e7b3d6faa
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE SOURCE_SUBDIR unused)
+FetchContent_MakeAvailable(webview2 markdown_it highlightjs dxf pdfjs)
+set(pdf_bundle "${pdfjs_SOURCE_DIR}/build/pdf.min.mjs")
+set(pdf_worker "${pdfjs_SOURCE_DIR}/build/pdf.worker.min.mjs")
+set(pdf_license "${pdfjs_SOURCE_DIR}/LICENSE")
+set(pdf_shell "${CMAKE_CURRENT_SOURCE_DIR}/src/pdf_preview.html")
 set(dxf_bundle "${dxf_SOURCE_DIR}/dist/dxf-parser.js")
 set(dxf_license "${dxf_SOURCE_DIR}/LICENSE")
 set(image_shell "${CMAKE_CURRENT_SOURCE_DIR}/src/image_preview.html")
@@ -64,7 +75,8 @@ set(markdown_bundle "${markdown_it_SOURCE_DIR}/dist/browser/markdown-it.umd.min.
 set(markdown_shell "${CMAKE_CURRENT_SOURCE_DIR}/src/markdown_preview.html")
 set(markdown_license "${markdown_it_SOURCE_DIR}/LICENSE")
 set(resource_hashes "")
-foreach(asset IN ITEMS image_shell dxf_bundle dxf_license markdown_bundle markdown_shell markdown_license source_shell
+foreach(asset IN ITEMS pdf_bundle pdf_worker pdf_license pdf_shell
+                       image_shell dxf_bundle dxf_license markdown_bundle markdown_shell markdown_license source_shell
                        highlight_bundle highlight_light highlight_dark highlight_license highlight_helper)
     file(SHA256 "${${asset}}" asset_hash)
     string(APPEND resource_hashes " ${asset_hash}")

@@ -75,6 +75,7 @@ std::wstring response_headers(WebFormat format, bool network) {
     } else {
         policy += L"base-uri 'none'; style-src 'unsafe-inline' data: blob:; "
                   L"img-src data: blob:; font-src data: blob:; media-src data: blob:; ";
+        if (format == WebFormat::pdf) policy += L"worker-src data:; ";
         policy += format == WebFormat::html ?
             L"script-src 'unsafe-inline' 'unsafe-eval' data: blob:" : L"script-src 'unsafe-inline'";
     }
@@ -104,6 +105,7 @@ void WebPreview::navigate() {
     switch (page_.format) {
     case WebFormat::html: path = L"document/html/"; break;
     case WebFormat::markdown: path = L"document/markdown/"; break;
+    case WebFormat::pdf: path = L"document/pdf/"; break;
     case WebFormat::image: path = L"document/image/"; break;
     case WebFormat::source: path = L"document/source/"; break;
     }
@@ -342,7 +344,8 @@ HRESULT WebPreview::configure(ICoreWebView2Controller* controller) {
                 const bool toggle = key == VK_TAB && control;
                 const bool shift = GetKeyState(VK_SHIFT) < 0;
                 const bool dismiss = key == VK_ESCAPE ||
-                    ((page_.format == WebFormat::source || page_.format == WebFormat::image) && key == VK_SPACE && !control && !shift);
+                    ((page_.format == WebFormat::source || page_.format == WebFormat::image ||
+                      page_.format == WebFormat::pdf) && key == VK_SPACE && !control && !shift);
                 if (host_ && (toggle || dismiss)) {
                     args->put_Handled(TRUE);
                     if (!physical.WasKeyDown) {
@@ -380,7 +383,9 @@ HRESULT WebPreview::respond(ICoreWebView2WebResourceRequestedEventArgs* args) co
                                 size, nullptr, nullptr);
         }
         ComPtr<IStream> body;
-        body.Attach(SHCreateMemStream(reinterpret_cast<const BYTE*>(bytes.data()), size));
+        const auto& content = page_.utf8_html ? *page_.utf8_html : bytes;
+        body.Attach(SHCreateMemStream(reinterpret_cast<const BYTE*>(content.data()),
+                                      static_cast<UINT>(content.size())));
         if (!body) {
             return E_OUTOFMEMORY;
         }

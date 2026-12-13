@@ -11,17 +11,20 @@ Select a file in Windows File Explorer and press **Space** to preview it. Press 
 | Rich Text (.rtf) | Read-only Windows Rich Edit preview with document formatting |
 | Markdown | Tables, task lists and syntax highlighting for labeled code fences |
 | HTML | Interactive JavaScript with an optional **Network** switch |
+| PDF | Continuous scrolling, page jumps, selectable text, zoom and fit to width with bundled Mozilla PDF.js |
 | Raster images | PNG, APNG, JPEG, GIF, WebP, BMP, AVIF and ICO |
 | SVG | Isolated image with scripts disabled |
 | Text DXF | 2D model space with lines, polylines, arcs, circles, ellipses, basic text and block inserts. Other entities may be omitted. |
 
 Press **Ctrl+Tab** to switch between **Preview** and **Source** for RTF, Markdown, HTML, SVG and DXF. For images and drawings, scroll to zoom, drag to pan and double-click to reset.
 
+In a PDF, enter a page number and press **Enter** to jump. Click the zoom percentage to fit the page width again. PDFs open offline in read-only mode. Scripts, links and interactive forms are disabled. Password-protected PDFs and files over 64 MiB or 10,000 pages are unsupported.
+
 Text previews show the first 16 MiB. RTF files over 16 MiB show only the first 16 MiB of source. Files over 1 MiB open as plain text when highlighting or HTML/Markdown rendering would otherwise apply. Images and drawings have a 16 MiB limit.
 
 ## Build and run
 
-Use Windows x64, Visual Studio 2022 or Build Tools with the Desktop development with C++ workload, a Windows SDK and CMake 3.24 or newer. Markdown, HTML, images, drawings and syntax highlighting require the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) version 152 or newer.
+Use Windows x64, Visual Studio 2022 or Build Tools with the Desktop development with C++ workload, a Windows SDK and CMake 3.24 or newer. PDF, Markdown, HTML, images, drawings and syntax highlighting require the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) version 152 or newer.
 
 From a Visual Studio Developer PowerShell, run the following in the project directory. The first configure downloads pinned dependencies from NuGet and npm.
 

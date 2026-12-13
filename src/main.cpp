@@ -313,7 +313,7 @@ private:
             if (!web_failed_) {
                 web_failed_ = true;
                 if (!document_.has_rendered_view && document_.rendered_page) {
-                    native_error_ = L"Image preview requires WebView2.";
+                    native_error_ = L"This preview requires WebView2.";
                 }
                 rendered_ = false;
                 update_view();

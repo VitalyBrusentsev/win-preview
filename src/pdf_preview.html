@@ -1,0 +1,200 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<style>
+* { box-sizing:border-box }
+body { margin:0; font:14px "Segoe UI",sans-serif; display:flex; flex-direction:column; height:100vh }
+nav:not([hidden]) { display:flex; justify-content:center; align-items:center; padding:8px; gap:4px; flex-wrap:wrap }
+button,input { color:inherit; font:inherit; border:0; border-radius:7px; height:32px; text-align:center }
+button { min-width:32px; background:transparent; font-size:18px }
+button:hover:enabled,input { background:color-mix(in srgb,CanvasText 9%,transparent) }
+button:disabled { opacity:.35 }
+input { width:5ch }
+#total { margin:0 6px }
+#zoom { font-size:14px; min-width:6em }
+#less { border-left:1px solid GrayText; border-radius:0; margin-left:6px }
+main { flex:auto; overflow:auto; background:light-dark(#e7e9ec,#242529); padding:16px; overflow-anchor:none }
+section { position:relative; background:white; margin:0 auto 16px; box-shadow:0 2px 8px #0003; color:#333; text-align:center }
+canvas { display:block; width:100%; height:100% }
+.text { position:absolute; inset:0; overflow:hidden; text-align:left; line-height:1;
+        text-size-adjust:none; forced-color-adjust:none; transform-origin:0 0; }
+.text span,.text br { position:absolute; color:transparent; white-space:pre; cursor:text;
+    transform-origin:0 0; font-size:calc(var(--total-scale-factor) * var(--min-font-size) * var(--font-height));
+    transform:rotate(var(--rotate,0deg)) scaleX(var(--scale-x,1)) scale(calc(1 / var(--min-font-size))); }
+.text .markedContent { display:contents }
+.text ::selection { background:#438afe55 }
+.text[data-main-rotation="90"] { transform:rotate(90deg) translateY(-100%) }
+.text[data-main-rotation="180"] { transform:rotate(180deg) translate(-100%,-100%) }
+.text[data-main-rotation="270"] { transform:rotate(270deg) translateX(-100%) }
+p { text-align:center; margin:32px }
+</style>
+<nav hidden aria-label="PDF controls">
+<button id="prev" title="Previous page" aria-label="Previous page">‹</button>
+<input id="page" inputmode="numeric" aria-label="Page number">
+<span id="total"></span>
+<button id="next" title="Next page" aria-label="Next page">›</button>
+<button id="less" title="Zoom out" aria-label="Zoom out">−</button>
+<button id="zoom" title="Fit width">Fit width</button>
+<button id="more" title="Zoom in" aria-label="Zoom in">+</button>
+</nav>
+<main tabindex="0" aria-label="PDF pages"><p role="status">Opening PDF…</p></main>
+<script>
+const find = id => document.getElementById(id);
+const view = document.querySelector('main');
+const field = find('page');
+const bar = document.querySelector('nav');
+let pdf, current = 1, zoom = 1, width;
+const pages = [];
+const visible = new Map();
+
+async function render(slot, job) {
+    try {
+        const page = await pdf.getPage(Number(slot.dataset.page));
+        if (visible.get(slot) !== job) return;
+        job.page = page;
+        const base = page.getViewport({scale:1});
+        slot.style.aspectRatio = base.width + ' / ' + base.height;
+        const canvas = document.createElement('canvas');
+        // Bound pixel allocation even for very large drawings and high DPI.
+        const scale = Math.min(width * devicePixelRatio / base.width,
+            8192 / Math.max(base.width, base.height), Math.sqrt(8000000 / (base.width * base.height)));
+        const viewport = page.getViewport({scale});
+        canvas.width = Math.ceil(viewport.width);
+        canvas.height = Math.ceil(viewport.height);
+        job.task = page.render({canvas, viewport, annotationMode:pdfjsLib.AnnotationMode.DISABLE});
+        await job.task.promise;
+        if (visible.get(slot) !== job) return;
+        slot.replaceChildren(canvas);
+
+        // Text uses CSS pixels, independent of the raster resolution cap.
+        const layer = document.createElement('div');
+        layer.className = 'text';
+        const cssViewport = page.getViewport({scale:width / base.width});
+        layer.style.setProperty('--total-scale-factor', cssViewport.scale * page.userUnit);
+        layer.style.setProperty('--scale-round-x', '1px');
+        layer.style.setProperty('--scale-round-y', '1px');
+        slot.append(layer);
+        job.text = new pdfjsLib.TextLayer({
+            textContentSource:page.streamTextContent(), container:layer, viewport:cssViewport
+        });
+        await job.text.render();
+    } catch (error) {
+        if (visible.get(slot) !== job) return;
+        if (slot.querySelector('canvas')) slot.querySelector('.text')?.remove();
+        else slot.textContent = 'Unable to render this page.';
+    }
+}
+
+function release(slot) {
+    const job = visible.get(slot);
+    visible.delete(slot);
+    job?.text?.cancel();
+    job?.task?.cancel();
+    job?.page?.cleanup();
+    slot.replaceChildren();
+}
+
+const observer = new IntersectionObserver(entries => {
+    for (const {target, isIntersecting} of entries) {
+        if (!isIntersecting) release(target);
+        else if (!visible.has(target)) {
+            const job = {};
+            visible.set(target, job);
+            render(target, job);
+        }
+    }
+}, {root:view, rootMargin:'300px 0px'});
+
+function layout(factor) {
+    zoom = Math.min(4, Math.max(.5, factor));
+    const slot = pages[current - 1];
+    const offset = (view.getBoundingClientRect().top - slot.getBoundingClientRect().top) / slot.offsetHeight;
+    width = Math.max(64, Math.floor((view.clientWidth - 32) * zoom));
+    view.style.setProperty('--width', width + 'px');
+    find('zoom').textContent = zoom === 1 ? 'Fit width' : Math.round(100 * zoom) + '%';
+    find('less').disabled = zoom === .5;
+    find('more').disabled = zoom === 4;
+    for (const item of [...visible.keys()]) {
+        release(item);
+        observer.unobserve(item);
+        observer.observe(item);
+    }
+    view.scrollTop = slot.offsetTop - view.offsetTop + offset * slot.offsetHeight;
+    view.scrollLeft = (view.scrollWidth - view.clientWidth) / 2;
+}
+
+function update(number) {
+    current = number;
+    if (document.activeElement !== field) field.value = number;
+    find('prev').disabled = number === 1;
+    find('next').disabled = number === pdf.numPages;
+}
+
+function go(number) {
+    view.focus({preventScroll:true});
+    update(Number.isInteger(number) ? Math.max(1, Math.min(pdf.numPages, number)) : current);
+    view.scrollTop = pages[current - 1].offsetTop - view.offsetTop - 16;
+}
+
+async function openPdf() {
+    const url = 'data:text/javascript,' + encodeURIComponent(find('worker').textContent);
+    const worker = new Worker(url, {type:'module'});
+    pdfjsLib.GlobalWorkerOptions.workerPort = worker;
+    const failed = new Promise((_, reject) => {
+        worker.onerror = () => reject(new Error('PDF worker failed'));
+    });
+    const data = Uint8Array.fromBase64(find('data').textContent);
+    find('data').remove();
+    find('worker').remove();
+    const loading = pdfjsLib.getDocument({data, useWasm:false, useWorkerFetch:false,
+        enableXfa:false, maxImageSize:32000000});
+    pdf = await Promise.race([loading.promise, failed]);
+    if (pdf.numPages > 10000) throw new RangeError('Too many pages');
+    const first = (await pdf.getPage(1)).getViewport({scale:1});
+    view.replaceChildren();
+    bar.hidden = false;
+    find('total').textContent = '/ ' + pdf.numPages;
+    for (let i = 1; i <= pdf.numPages; i++) {
+        const slot = document.createElement('section');
+        slot.dataset.page = i;
+        slot.style.width = 'var(--width)';
+        slot.style.aspectRatio = first.width + ' / ' + first.height;
+        pages.push(slot);
+        view.append(slot);
+        observer.observe(slot);
+    }
+    layout(1);
+    go(1);
+    find('prev').onclick = () => go(current - 1);
+    find('next').onclick = () => go(current + 1);
+    find('more').onclick = () => layout(zoom + .25);
+    find('less').onclick = () => layout(zoom - .25);
+    find('zoom').onclick = () => layout(1);
+    field.onfocus = () => field.select();
+    field.onkeydown = e => { if (e.key === 'Enter') go(Number(field.value)); };
+    field.onblur = () => field.value = current;
+    view.onscroll = () => {
+        const y = view.scrollTop + view.offsetTop + view.clientHeight * .35;
+        let low = 0, high = pages.length;
+        while (low + 1 < high) {
+            const mid = (low + high) >> 1;
+            if (pages[mid].offsetTop <= y) low = mid;
+            else high = mid;
+        }
+        update(low + 1);
+    };
+    let timer;
+    window.onresize = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => layout(zoom), 120);
+    };
+}
+window.addEventListener('DOMContentLoaded', () => openPdf().catch(error => {
+    bar.hidden = true;
+    const message = document.createElement('p');
+    message.textContent = error.name === 'PasswordException' ?
+        'This PDF requires a password.' : pdf?.numPages > 10000 ?
+        'This PDF exceeds the 10,000 page preview limit.' : 'Unable to open this PDF.';
+    view.replaceChildren(message);
+}));
+</script>

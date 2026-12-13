@@ -1,15 +1,18 @@
 #pragma once
 
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 #include <variant>
 
-enum class WebFormat { markdown, html, source, image };
+enum class WebFormat { markdown, html, source, image, pdf };
 
 struct RenderedPage {
     std::wstring html;
     WebFormat format;
+    // Share large pre-encoded pages between the document and the WebView.
+    std::shared_ptr<const std::string> utf8_html{};
 };
 
 struct PreviewDocument {
