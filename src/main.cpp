@@ -189,6 +189,11 @@ public:
         const bool attached = owner_thread && owner_thread != current_thread &&
             GetForegroundWindow() == owner && AttachThreadInput(current_thread, owner_thread, TRUE);
         ShowWindow(window_, SW_SHOWNORMAL);
+        // A tray launcher can override the first ShowWindow with SW_HIDE.
+        // The explicit preview request must still display the window.
+        if (!IsWindowVisible(window_)) {
+            ShowWindow(window_, SW_SHOWNORMAL);
+        }
         SetForegroundWindow(window_);
         SetFocus(window_);
         if (attached) {
