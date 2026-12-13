@@ -100,6 +100,14 @@ void WebPreview::show(HWND host, const RECT& bounds, const RenderedPage& page, b
     }
 }
 
+void WebPreview::set_line_numbers(bool enabled) {
+    line_numbers_ = enabled;
+    if (requested_ && page_.format == WebFormat::source && browser_ && !pending_) {
+        browser_->ExecuteScript(enabled ? L"window.setLineNumbers?.(true)" :
+                                          L"window.setLineNumbers?.(false)", nullptr);
+    }
+}
+
 void WebPreview::navigate() {
     const wchar_t* path{};
     switch (page_.format) {
@@ -110,7 +118,12 @@ void WebPreview::navigate() {
     case WebFormat::source: path = L"document/source/"; break;
     }
     page_uri_ = std::wstring(preview_origin) + path + std::to_wstring(++revision_);
-    if (FAILED(browser_->Navigate(page_uri_.c_str()))) {
+    const bool source = page_.format == WebFormat::source;
+    if (source && line_numbers_) page_uri_ += L"?lines=1";
+    ComPtr<ICoreWebView2Settings> settings;
+    if (FAILED(browser_->get_Settings(&settings)) ||
+        FAILED(settings->put_IsWebMessageEnabled(source)) ||
+        FAILED(browser_->Navigate(page_uri_.c_str()))) {
         fail();
         return;
     }
@@ -278,7 +291,22 @@ HRESULT WebPreview::configure(ICoreWebView2Controller* controller) {
     }
 
     EventRegistrationToken token{};
-    if (FAILED(browser_->add_NavigationStarting(
+    // Only the current, escaped source page may request a gutter toggle.
+    if (FAILED(browser_->add_WebMessageReceived(
+            Callback<ICoreWebView2WebMessageReceivedEventHandler>(
+                [this](ICoreWebView2*, ICoreWebView2WebMessageReceivedEventArgs* args) {
+                    if (!requested_ || page_.format != WebFormat::source) return S_OK;
+                    LPWSTR uri{}, value{};
+                    if (SUCCEEDED(args->get_Source(&uri)) && uri && page_uri_ == uri &&
+                        SUCCEEDED(args->TryGetWebMessageAsString(&value)) && value &&
+                        std::wstring_view(value) == L"lines") {
+                        PostMessageW(host_, lines_message, 0, 0);
+                    }
+                    CoTaskMemFree(uri);
+                    CoTaskMemFree(value);
+                    return S_OK;
+                }).Get(), &token)) ||
+        FAILED(browser_->add_NavigationStarting(
             Callback<ICoreWebView2NavigationStartingEventHandler>(
                 [this](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* args) {
                     LPWSTR uri{};
@@ -343,6 +371,11 @@ HRESULT WebPreview::configure(ICoreWebView2Controller* controller) {
                 const bool control = GetKeyState(VK_CONTROL) < 0;
                 const bool toggle = key == VK_TAB && control;
                 const bool shift = GetKeyState(VK_SHIFT) < 0;
+                if (page_.format == WebFormat::source && control && shift && key == 'L') {
+                    args->put_Handled(TRUE);
+                    if (!physical.WasKeyDown) PostMessageW(host_, lines_message, 0, 0);
+                    return S_OK;
+                }
                 const bool dismiss = key == VK_ESCAPE ||
                     ((page_.format == WebFormat::source || page_.format == WebFormat::image ||
                       page_.format == WebFormat::pdf) && key == VK_SPACE && !control && !shift);

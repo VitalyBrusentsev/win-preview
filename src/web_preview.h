@@ -12,6 +12,8 @@ class WebPreview {
 public:
     void show(HWND host, const RECT& bounds, const RenderedPage& page, bool network_enabled);
     void hide();
+    void set_line_numbers(bool enabled);
+    static constexpr UINT lines_message = WM_APP + 5;
     void resize(const RECT& bounds);
     void close();
 
@@ -32,6 +34,7 @@ private:
     RenderedPage page_{};
     std::wstring page_uri_;
     unsigned long long revision_ = 0;
+    bool line_numbers_ = false;
     bool network_enabled_ = false;
     bool requested_ = false;
     bool pending_ = false;

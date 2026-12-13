@@ -87,6 +87,7 @@ configure_file(src/preview_resources.rc.in preview_resources.rc @ONLY)
 add_executable(WinPreview WIN32
     "${CMAKE_CURRENT_BINARY_DIR}/preview_resources.rc"
     src/main.cpp
+    src/line_gutter.cpp
     src/explorer.cpp
     src/formats.cpp
     src/web_preview.cpp)

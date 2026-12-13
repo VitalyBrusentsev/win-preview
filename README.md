@@ -16,6 +16,8 @@ Select a file in Windows File Explorer and press **Space** to preview it. Press 
 | SVG | Isolated image with scripts disabled |
 | Text DXF | 2D model space with lines, polylines, arcs, circles, ellipses, basic text and block inserts. Other entities may be omitted. |
 
+In text and source views, click the dotted rail or press **Ctrl+Shift+L** to toggle line numbers. Win Preview remembers the setting. Click a number to select the entire line, including wrapped text. Drag or Shift-click to select a range. Numbers are excluded from copied text.
+
 Press **Ctrl+Tab** to switch between **Preview** and **Source** for RTF, Markdown, HTML, SVG and DXF. For images and drawings, scroll to zoom, drag to pan and double-click to reset.
 
 In a PDF, enter a page number and press **Enter** to jump. Click the zoom percentage to fit the page width again. PDFs open offline in read-only mode. Scripts, links and interactive forms are disabled. Password-protected PDFs and files over 64 MiB or 10,000 pages are unsupported.

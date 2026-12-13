@@ -1,5 +1,6 @@
 #include "explorer.h"
 #include "formats.h"
+#include "line_gutter.h"
 #include "web_preview.h"
 
 #include <dwmapi.h>
@@ -172,6 +173,7 @@ public:
         }
         const auto title = path.filename().wstring() + L" — " + app_name;
         SetWindowTextW(window_, title.c_str());
+        gutter_.reset(document_.source);
         SetWindowTextW(source_, document_.source.c_str());
         apply_source_color();
         SendMessageW(source_, EM_SETSEL, 0, 0);
@@ -230,7 +232,7 @@ private:
         switch (message) {
         case WM_SETTINGCHANGE:
         case WM_THEMECHANGED:
-            if (source_) apply_theme();
+            if (source_) { apply_theme(); layout(); }
             return DefWindowProcW(window_, message, wparam, lparam);
         case WM_PAINT: {
             PAINTSTRUCT paint{};
@@ -305,6 +307,9 @@ private:
                 network_enabled_ = SendMessageW(network_, BM_GETCHECK, 0, 0) == BST_CHECKED;
                 update_view();
             }
+            return 0;
+        case WebPreview::lines_message:
+            toggle_lines();
             return 0;
         case WebPreview::toggle_message:
             toggle();
@@ -390,6 +395,8 @@ private:
         if (!source_ || !status_ || !preview_ || !toggle_ || !network_) {
             return false;
         }
+        if (!gutter_.create(window_, source_, WebPreview::lines_message)) return false;
+        web_.set_line_numbers(gutter_.enabled());
         SendMessageW(source_, EM_SETTEXTMODE, TM_PLAINTEXT, 0);
         SendMessageW(source_, EM_EXLIMITTEXT, 0, 16 * 1024 * 1024);
         update_fonts();
@@ -420,13 +427,14 @@ private:
             }
         };
         apply(source_font_, 15, L"Consolas", source_, nullptr);
+        apply(gutter_font_, 14, L"Consolas", gutter_.handle(), nullptr);
         apply_source_color();
         apply(ui_font_, 14, L"Segoe UI", status_, toggle_);
         SendMessageW(preview_, WM_SETFONT, reinterpret_cast<WPARAM>(ui_font_), TRUE);
         SendMessageW(network_, WM_SETFONT, reinterpret_cast<WPARAM>(ui_font_), TRUE);
         const int padding = scale(16);
         SendMessageW(source_, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN,
-                     MAKELPARAM(padding, padding));
+                     MAKELPARAM(scale(6), padding));
     }
 
     bool toolbar_visible() const {
@@ -526,7 +534,7 @@ private:
                    scale(26), TRUE);
         InvalidateRect(window_, nullptr, FALSE);
         const auto body_height = std::max(0L, client.bottom - header);
-        MoveWindow(source_, 0, header, client.right, body_height, TRUE);
+        gutter_.layout(header, client.right, body_height, dark_, surface());
         if (rich_) {
             SendMessageW(rich_, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN,
                          MAKELPARAM(padding, padding));
@@ -576,14 +584,23 @@ private:
         ShowWindow(status_, *status ? SW_SHOWNA : SW_HIDE);
         const auto bounds = layout();
         const auto& web_page = rendered_ ? document_.rendered_page : document_.highlighted_source;
-        if (web_page && !web_failed_) {
+        const bool use_web = web_page && !web_failed_;
+        const bool native_text = !use_web && native_error_.empty() && !(rich_ && rendered_);
+        gutter_.show(native_text);
+        if (use_web) {
             ShowWindow(source_, SW_HIDE);
             web_.show(window_, bounds, *web_page, network_enabled_);
         } else {
             web_.hide();
             if (rich_) ShowWindow(rich_, rendered_ ? SW_SHOWNA : SW_HIDE);
-            ShowWindow(source_, native_error_.empty() && !(rich_ && rendered_) ? SW_SHOWNA : SW_HIDE);
+            ShowWindow(source_, native_text ? SW_SHOWNA : SW_HIDE);
         }
+    }
+
+    void toggle_lines() {
+        if (rendered_ || !native_error_.empty()) return;
+        gutter_.toggle();
+        web_.set_line_numbers(gutter_.enabled());
     }
 
     void toggle() {
@@ -597,6 +614,10 @@ private:
         const bool control = GetKeyState(VK_CONTROL) < 0;
         const bool shift = GetKeyState(VK_SHIFT) < 0;
         const bool repeat = (message.lParam & (1L << 30)) != 0;
+        if (message.wParam == 'L' && control && shift && !rendered_) {
+            if (!repeat) toggle_lines();
+            return true;
+        }
         if (message.wParam == VK_TAB && control) {
             if (!repeat) {
                 toggle();
@@ -648,6 +669,7 @@ public:
         if (source_font_) {
             DeleteObject(source_font_);
         }
+        if (gutter_font_) DeleteObject(gutter_font_);
         if (ui_font_) {
             DeleteObject(ui_font_);
         }
@@ -664,6 +686,7 @@ private:
     HWND network_{};
     HWND status_{};
     HFONT source_font_{};
+    HFONT gutter_font_{};
     HFONT ui_font_{};
     UINT taskbar_created_{};
     PreviewDocument document_;
@@ -671,6 +694,7 @@ private:
     bool rendered_ = false;
     bool web_failed_ = false;
     bool network_enabled_ = false;
+    LineGutter gutter_;
     WebPreview web_;
     KeyboardHook hook_;
 };

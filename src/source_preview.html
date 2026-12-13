@@ -1,14 +1,153 @@
 <style>
-  :root { color-scheme: light dark; }
-  body { margin: 0; }
-  pre { margin: 0; padding: 1rem; white-space: pre-wrap; overflow-wrap: anywhere;
-        tab-size: 4; font: 15px/1.5 Consolas, monospace; }
-  code { font: inherit; }
+  :root { color-scheme:light dark; --rail:21px; --numbers:0px;
+          --amber:light-dark(#a84900,#ffb354); --wash:light-dark(#ffebd2,#3e3125); }
+  body { margin:0; overflow-anchor:none; }
+  pre { margin:0; padding:1rem 1rem 1rem calc(var(--numbers) + var(--rail) + 6px);
+        white-space:pre-wrap; overflow-wrap:anywhere; tab-size:4; font:15px/1.5 Consolas,monospace; }
+  code { font:inherit; }
+  #gutter { position:fixed; inset:0 auto 0 0; width:calc(var(--rail) + var(--numbers));
+            user-select:none; overflow:hidden; cursor:pointer; }
+  #rail { position:absolute; right:0; top:0; height:100%; width:var(--rail);
+          border:0; padding:0; cursor:pointer; background:transparent; }
+  #rail::before { content:""; position:absolute; inset:8px 0;
+    background:radial-gradient(circle,currentColor 1px,transparent 1.3px) center top / 4px 5px repeat-y;
+    color:light-dark(#9ba5b1,#68707b); }
+  #rail:is(:hover,:focus-visible), .number:hover span { background:var(--wash); color:var(--amber); }
+  #rail:is(:hover,:focus-visible)::before { color:inherit; }
+  #rail:is(:hover,:focus-visible)::after { content:""; position:absolute;
+    top:clamp(18px,var(--y,50%),100% - 18px); left:50%; width:7px; height:7px;
+    border-top:2px solid; border-right:2px solid; background:var(--wash);
+    box-shadow:0 0 0 5px var(--wash); transform:translate(-60%,-50%) rotate(45deg); }
+  #rail[aria-pressed=true]::after { transform:translate(-40%,-50%) rotate(225deg); }
+  .number { position:absolute; left:0; width:var(--numbers); height:22.5px; display:flex;
+            align-items:center; justify-content:flex-end; color:light-dark(#697382,#929daa); }
+  .number span { font:14px/18px Consolas,monospace; padding:0 9px; margin-right:2px;
+                 border-radius:999px; pointer-events:none; }
+  @media (prefers-reduced-motion:no-preference) {
+    #rail,.number span { transition:background-color 120ms; }
+  }
 </style>
 <script>
-  addEventListener("DOMContentLoaded", () => {
-    const code = document.querySelector("#source-code");
+addEventListener('DOMContentLoaded', () => {
+    const code = document.querySelector('#source-code');
     const highlighted = highlightPreviewCode(code.textContent, code.dataset.language);
     if (highlighted) code.innerHTML = highlighted;
-  });
+
+    // Index text offsets across token boundaries. Leave the actual code and its
+    // line endings intact for native selection, copy and multiline highlighting.
+    const nodes = [], offsets = [], starts = [0];
+    const walker = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+    let length = 0;
+    while (walker.nextNode()) {
+        const node = walker.currentNode;
+        nodes.push(node);
+        offsets.push(length);
+        const text = node.data;
+        for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1))
+            starts.push(length + i + 1);
+        length += text.length;
+    }
+    function floorIndex(count, before) {
+        let low = 0, high = count;
+        while (low + 1 < high) {
+            const mid = (low + high) >> 1;
+            if (before(mid)) low = mid;
+            else high = mid;
+        }
+        return low;
+    }
+    function point(at) {
+        if (!length) return [code, 0];
+        const i = floorIndex(nodes.length, n => offsets[n] <= at);
+        return [nodes[i], at - offsets[i]];
+    }
+    const range = new Range();
+    function top(at) {
+        if (!length) return 16;
+        if (at === length && starts.at(-1) === length) return top(length - 1) + 22.5;
+        range.setStart(...point(at));
+        range.setEnd(...point(Math.min(at + 1, length)));
+        const rect = range.getBoundingClientRect();
+        return rect.top + (rect.height - 22.5) / 2;
+    }
+    function lineAt(y) {
+        return floorIndex(starts.length, i => top(starts[i]) <= y);
+    }
+
+    const gutter = document.createElement('div');
+    gutter.id = 'gutter';
+    const numbers = document.createElement('div');
+    numbers.setAttribute('aria-hidden','true');
+    const rail = document.createElement('button');
+    rail.id = 'rail';
+    rail.setAttribute('aria-label','Line numbers');
+    gutter.append(numbers, rail);
+    document.body.append(gutter);
+    let enabled, anchor, drag, frame;
+    function draw() {
+        frame = 0;
+        const fragment = document.createDocumentFragment();
+        if (enabled) {
+            for (let i = lineAt(0); i < starts.length; ++i) {
+                const y = top(starts[i]);
+                if (y >= innerHeight) break;
+                const label = document.createElement('div');
+                label.className = 'number';
+                const badge = document.createElement('span');
+                badge.textContent = i + 1;
+                label.append(badge);
+                label.style.top = y + 'px';
+                fragment.append(label);
+            }
+        }
+        numbers.replaceChildren(fragment);
+    }
+    function schedule() { if (!frame) frame = requestAnimationFrame(draw); }
+    addEventListener('scroll', schedule);
+    addEventListener('resize', schedule);
+    window.setLineNumbers = on => {
+        if (enabled === on) return;
+        const at = scrollY ? floorIndex(length, i => top(i) <= 0) : 0;
+        const y = top(at);
+        const width = Math.max(3, String(starts.length).length) * 8 + 22;
+        document.body.style.setProperty('--numbers', (on ? width : 0) + 'px');
+        rail.title = (on ? 'Hide' : 'Show') + ' line numbers · Ctrl+Shift+L';
+        rail.setAttribute('aria-pressed', on);
+        if (scrollY) scrollBy(0, top(at) - y);
+        if (enabled !== undefined && !matchMedia('(prefers-reduced-motion: reduce)').matches)
+            gutter.animate([{transform:'translateX(' + (on ? -width : width) + 'px)'},{}], {duration:120,easing:'ease-out'});
+        enabled = on;
+        draw();
+    };
+    window.setLineNumbers(location.search === '?lines=1');
+    rail.onpointermove = e => rail.style.setProperty('--y', e.clientY + 'px');
+    rail.onclick = () => chrome.webview.postMessage('lines');
+    addEventListener('keydown', e => {
+        if (e.ctrlKey && e.shiftKey && e.code === 'KeyL') {
+            e.preventDefault();
+            if (!e.repeat) rail.click();
+        }
+    });
+
+    function select(i) {
+        const first = Math.min(anchor, i), last = Math.max(anchor, i);
+        const selection = getSelection();
+        selection.setBaseAndExtent(...point(starts[first]), ...point(starts[last + 1] ?? length));
+    }
+    gutter.onpointerdown = e => {
+        if (e.button || e.target === rail || !enabled || e.detail > 1) return;
+        if (e.clientY < top(0) || e.clientY > top(length) + 22.5) return;
+        e.preventDefault();
+        drag = lineAt(e.clientY);
+        if (!e.shiftKey || anchor === undefined) anchor = drag;
+        gutter.setPointerCapture(e.pointerId);
+        select(drag);
+    };
+    gutter.onpointermove = e => {
+        if (drag === undefined) return;
+        const i = lineAt(e.clientY);
+        if (i !== drag) select(drag = i);
+    };
+    gutter.onlostpointercapture = () => { drag = undefined; };
+});
 </script>
